@@ -14,11 +14,22 @@ when using a configuration-space interpretation.
 
 ## 2. Boustrophedon decomposition
 
-The foundational Choset-Pignon method retains a cell across boundary changes that
-do not change slice connectivity, and closes/opens cells at split/merge events.
-The repository implements this idea through **event slabs**, rather than reproducing
-the paper's floor/ceiling pointer data structures.
+The default `decompose()` follows the incremental floor-and-ceiling construction
+of Choset and Pignon. It rotates the polygon into the sweep frame and processes
+the sorted boundary events, handling vertices with the same X together. The
+active boundary edges define the ordered free-space intervals on each side of
+an event.
 
+<<<<<<< HEAD
+An interval continues the same cell when it has a mutual one-to-one match across
+a gate of positive length. At IN (split) and OUT (merge) events, the sweep closes
+the affected cells, opens new cells, and records their adjacency. Floor and ceiling
+changes extend the current cell's boundary chains. The sweep forms a polygon from
+those chains when the cell closes, then rotates it back and validates the partition.
+
+The original polygon-clipping implementation is available as `decompose_slabs()`
+for comparisons.
+=======
 1. Rotate P so the chosen slice direction is vertical.
 2. Sort distinct vertex X coordinates, deduplicating only exact equal values.
 3. Intersect P with each consecutive event slab.
@@ -34,6 +45,7 @@ Nearby event coordinates, narrow strips, positive-area fragments, and short
 positive-length gates are retained. A geometric tolerance must not erase a
 connectivity change. Failed overlays, collapsed fragments, or invalid output
 produce a numerical-degeneracy error instead of an incomplete decomposition.
+>>>>>>> c6f3f95bdc77db4205e998fe317f6731d64299a4
 
 IMPORTANT: compare the local component correspondence, not just the total number
 of slice components. A split and a merge can happen at the same X coordinate,
@@ -148,7 +160,8 @@ Let n be boundary vertices, m cells, and k the largest number of states per cell
 | Stage | Complexity/qualification |
 |---|---|
 | Event sorting | O(n log n) |
-| This decomposition | O(n) full polygon/slab intersections plus component joins; not an O(n log n) implementation |
+| Incremental BCD | O(n log n + sum of active edge counts across events), before geometry validation |
+| Slab BCD baseline | O(n) full polygon/slab intersections plus component joins and polygon unions |
 | Full visibility graph | O(n^2) visibility tests; naive each-test cost can depend on n |
 | Dijkstra | O(E log V) per uncached query, plus endpoint-visibility construction |
 | Greedy order | O(m^2) cached cost lookups |
