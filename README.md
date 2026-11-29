@@ -111,6 +111,10 @@ heading does not affect the objective.
 
 ## Geometry and angle conventions
 
+The planner uses balanced-tree BCD through `decompose()`. For comparisons in
+Python, call `decompose_incremental()` from `coverage_planning.decomposition`
+with the same polygon and angle to run the original floor-and-ceiling sweep.
+
 `--decomposition-angle 90` uses vertical slices, advanced along X, and produces
 X-monotone cells. Angle `0` uses horizontal slices, advanced along Y, and produces
 Y-monotone cells. Candidate sweep angles are checked for monotonicity separately
