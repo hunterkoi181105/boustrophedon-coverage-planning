@@ -1,21 +1,39 @@
-"""Polygonal BCD using the incremental floor-and-ceiling sweep."""
+"""Polygonal BCD with a balanced-tree sweep and comparison implementations."""
 from __future__ import annotations
 
 import math
 from collections import defaultdict
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from heapq import merge
 
 from shapely.errors import GEOSException
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
+from ._sweep_status import _ActiveEdges
 from .geometry import event_coordinates, is_monotone, polygon_parts, to_local, to_world
 from .models import Cell, Decomposition, Point2D
 
 
 def decompose(region: Polygon, angle_deg: float = 90.0) -> Decomposition:
-    """Build cells incrementally at boundary events, following Choset and Pignon."""
+    """Build cells using a balanced tree of active sweep-line edges."""
+    return _checked_decomposition(region, angle_deg, _sweep_balanced)
+
+
+def decompose_incremental(region: Polygon, angle_deg: float = 90.0) -> Decomposition:
+    """Build floor-and-ceiling cells by scanning all active edges at each event."""
+    return _checked_decomposition(region, angle_deg, _sweep_incremental)
+
+
+def decompose_slabs(region: Polygon, angle_deg: float = 90.0) -> Decomposition:
+    """Decompose by polygon clipping for comparisons against the default sweep."""
+    return _checked_decomposition(region, angle_deg, _decompose_slabs)
+
+
+def _checked_decomposition(
+    region: Polygon, angle_deg: float, sweep: Callable[[Polygon, float], Decomposition],
+) -> Decomposition:
     if (
         not isinstance(region, Polygon) or region.is_empty or not region.is_valid
         or not math.isfinite(region.area) or region.area <= 0
@@ -24,7 +42,7 @@ def decompose(region: Polygon, angle_deg: float = 90.0) -> Decomposition:
     if not math.isfinite(angle_deg):
         raise ValueError("Decomposition angle must be finite.")
     try:
-        return _sweep(region, angle_deg)
+        return sweep(region, angle_deg)
     except GEOSException as exc:
         raise ValueError(
             "Numerically degenerate decomposition: geometry operation failed; "
@@ -122,19 +140,90 @@ def _event(x: float, outgoing: list[list[int]], incoming: list[list[int]]) -> di
     }
 
 
-def _sweep(region: Polygon, angle_deg: float) -> Decomposition:
+def _local_region(region: Polygon, angle_deg: float) -> Polygon:
     local = to_local(region, angle_deg)
-    if not local.is_valid or not math.isfinite(local.area) or local.area <= 0:
-        raise ValueError("Decomposition rotation lost valid geometry.")
+    if local.is_empty or not local.is_valid or not math.isfinite(local.area) or local.area <= 0:
+        raise ValueError("Numerically degenerate decomposition: rotation lost valid geometry.")
+    return local
 
-    starts: dict[float, list[_Edge]] = defaultdict(list)
+
+def _boundary_edges(local: Polygon) -> Iterator[_Edge]:
     for ring in [local.exterior, *local.interiors]:
         points = list(ring.coords)
         for a, b in zip(points, points[1:]):
-            left, right = sorted((a, b))
-            starts.setdefault(right[0], [])
-            if left[0] < right[0]:
-                starts[left[0]].append(_Edge(left, right))
+            yield _Edge(*sorted((a, b)))
+
+
+@dataclass
+class _BoundaryEvent:
+    entering: list[_Edge] = field(default_factory=list)
+    leaving: list[_Edge] = field(default_factory=list)
+    bands: list[tuple[float, float]] = field(default_factory=list)
+
+    def merged_bands(self) -> list[tuple[float, float]]:
+        merged: list[tuple[float, float]] = []
+        for low, high in sorted(self.bands):
+            if merged and low <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(high, merged[-1][1]))
+            else:
+                merged.append((low, high))
+        return merged
+
+
+def _boundary_events(local: Polygon) -> dict[float, _BoundaryEvent]:
+    events: dict[float, _BoundaryEvent] = defaultdict(_BoundaryEvent)
+    for edge in _boundary_edges(local):
+        (left_x, left_y), (right_x, right_y) = edge.left, edge.right
+        if left_x == right_x:
+            events[left_x].bands.append((left_y, right_y))
+        else:
+            events[left_x].entering.append(edge)
+            events[left_x].bands.append((left_y, left_y))
+            events[right_x].leaving.append(edge)
+            events[right_x].bands.append((right_y, right_y))
+    return events
+
+
+def _sweep_balanced(region: Polygon, angle_deg: float) -> Decomposition:
+    status = _ActiveEdges()
+    open_cells: dict[_Section, _OpenCell] = {}
+    adjacency: dict[int, set[int]] = {}
+    cells: list[Cell] = []
+    events: list[dict] = []
+    boundary = _boundary_events(_local_region(region, angle_deg))
+    for x, change in sorted(boundary.items()):
+        # Only sections touching a vertex or a vertical boundary segment can
+        # change. Elsewhere the same edges enclose the same free intervals.
+        bands = change.merged_bands()
+        before = len(status) // 2
+        previous = [open_cells.pop(section) for section in status.sections(x, bands)]
+        for edge in change.leaving:
+            status.remove(edge)
+        for edge in change.entering:
+            status.insert(edge, x)
+        if len(status) % 2:
+            raise ValueError("Numerically degenerate decomposition: unpaired active edges.")
+        sections = status.sections(x, bands)
+        current, event = _advance_cells(x, previous, sections, adjacency, cells, angle_deg)
+        open_cells.update((cell.section, cell) for cell in current)
+        event["components_before"] = before
+        event["components_after"] = len(status) // 2
+        events.append(event)
+
+    if open_cells:
+        raise ValueError("Numerically degenerate decomposition: cells remained open after sweep.")
+    _validate_partition(region, cells)
+    return Decomposition(sorted(cells, key=lambda cell: cell.id), adjacency, events, angle_deg)
+
+
+def _sweep_incremental(region: Polygon, angle_deg: float) -> Decomposition:
+    local = _local_region(region, angle_deg)
+
+    starts: dict[float, list[_Edge]] = defaultdict(list)
+    for edge in _boundary_edges(local):
+        starts.setdefault(edge.right[0], [])
+        if edge.left[0] < edge.right[0]:
+            starts[edge.left[0]].append(edge)
 
     active: list[_Edge] = []
     previous: list[_OpenCell] = []
@@ -150,56 +239,46 @@ def _sweep(region: Polygon, angle_deg: float) -> Decomposition:
         continuing = (edge for edge in active if edge.right[0] > x)
         active = list(merge(continuing, sorted(entering, key=right_order), key=right_order))
         sections = list(zip(active[::2], active[1::2], strict=True))
-        previous_sections = [cell.section for cell in previous]
-        outgoing, incoming = _section_links(previous_sections, sections, x)
-        current = []
-        kept = set()
-        for section, parents in zip(sections, incoming):
-            if len(parents) == 1 and len(outgoing[parents[0]]) == 1:
-                i = parents[0]
-                cell = previous[i]
-                cell.continue_at(x, section)
-                kept.add(i)
-            else:
-                floor, ceiling = section
-                opening = _gate_vertices(x, section, [previous_sections[i] for i in parents])
-                cell = _OpenCell(
-                    len(adjacency), section, [(x, floor.height(x))], [(x, ceiling.height(x))], opening,
-                )
-                adjacency[cell.id] = {previous[i].id for i in parents}
-                for parent_id in adjacency[cell.id]:
-                    adjacency[parent_id].add(cell.id)
-            current.append(cell)
-        for i, cell in enumerate(previous):
-            if i not in kept:
-                closing = _gate_vertices(x, cell.section, [sections[j] for j in outgoing[i]])
-                cells.append(_validated_cell(cell.id, cell.close_at(x, closing), angle_deg))
-        events.append(_event(x, outgoing, incoming))
-        previous = current
+        previous, event = _advance_cells(x, previous, sections, adjacency, cells, angle_deg)
+        events.append(event)
 
     _validate_partition(region, cells)
     return Decomposition(sorted(cells, key=lambda cell: cell.id), adjacency, events, angle_deg)
 
 
-def decompose_slabs(region: Polygon, angle_deg: float = 90.0) -> Decomposition:
-    """Decompose by polygon clipping for comparisons against the default sweep."""
-    if region.is_empty or not region.is_valid or region.area <= 0:
-        raise ValueError("Expected one valid, connected, positive-area Polygon.")
-    if not math.isfinite(angle_deg):
-        raise ValueError("Decomposition angle must be finite.")
-    try:
-        return _decompose(region, angle_deg)
-    except GEOSException as exc:
-        raise ValueError(
-            "Numerically degenerate decomposition: geometry operation failed; "
-            "rescale or clean the input map."
-        ) from exc
+def _advance_cells(
+    x: float, previous: list[_OpenCell], sections: list[_Section],
+    adjacency: dict[int, set[int]], cells: list[Cell], angle_deg: float,
+) -> tuple[list[_OpenCell], dict]:
+    previous_sections = [cell.section for cell in previous]
+    outgoing, incoming = _section_links(previous_sections, sections, x)
+    current = []
+    kept = set()
+    for section, parents in zip(sections, incoming):
+        if len(parents) == 1 and len(outgoing[parents[0]]) == 1:
+            i = parents[0]
+            cell = previous[i]
+            cell.continue_at(x, section)
+            kept.add(i)
+        else:
+            floor, ceiling = section
+            opening = _gate_vertices(x, section, [previous_sections[i] for i in parents])
+            cell = _OpenCell(
+                len(adjacency), section, [(x, floor.height(x))], [(x, ceiling.height(x))], opening,
+            )
+            adjacency[cell.id] = {previous[i].id for i in parents}
+            for parent_id in adjacency[cell.id]:
+                adjacency[parent_id].add(cell.id)
+        current.append(cell)
+    for i, cell in enumerate(previous):
+        if i not in kept:
+            closing = _gate_vertices(x, cell.section, [sections[j] for j in outgoing[i]])
+            cells.append(_validated_cell(cell.id, cell.close_at(x, closing), angle_deg))
+    return current, _event(x, outgoing, incoming)
 
 
-def _decompose(region: Polygon, angle_deg: float) -> Decomposition:
-    local = to_local(region, angle_deg)
-    if local.is_empty or not local.is_valid or not math.isfinite(local.area) or local.area <= 0:
-        raise ValueError("Numerically degenerate decomposition: rotation lost valid geometry.")
+def _decompose_slabs(region: Polygon, angle_deg: float) -> Decomposition:
+    local = _local_region(region, angle_deg)
     xs = event_coordinates(local)
     if len(xs) < 2:
         raise ValueError("Numerically degenerate decomposition: no positive-width event strips.")

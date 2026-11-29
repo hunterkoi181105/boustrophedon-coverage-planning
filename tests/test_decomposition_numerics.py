@@ -91,7 +91,8 @@ def test_axis_aligned_one_ulp_backtrack_is_nonmonotone():
 
 
 @pytest.fixture(
-    params=[decomposition.decompose, decomposition.decompose_slabs], ids=["sweep", "slabs"],
+    params=[decomposition.decompose, decomposition.decompose_incremental, decomposition.decompose_slabs],
+    ids=["balanced", "incremental", "slabs"],
 )
 def decompose(request):
     return request.param
@@ -100,6 +101,8 @@ def decompose(request):
 def test_empty_decomposition_of_positive_area_is_rejected(monkeypatch, decompose):
     region = box(0, 0, 1e-4, 1e-4)
     if decompose is decomposition.decompose:
+        monkeypatch.setattr(decomposition, "_boundary_events", lambda _geometry: {})
+    elif decompose is decomposition.decompose_incremental:
         monkeypatch.setattr(decomposition, "merge", lambda *_args, **_kwargs: iter(()))
     else:
         monkeypatch.setattr(decomposition, "polygon_parts", lambda _geometry: [])
@@ -111,20 +114,20 @@ def test_partial_loss_of_small_region_is_rejected(monkeypatch, decompose):
     region = box(0, 0, 1e-4, 1e-4)
     partial = box(0, 0, 5e-5, 1e-4)
     # Simulate losing half a region, below the former absolute floor.
-    if decompose is decomposition.decompose:
-        monkeypatch.setattr(decomposition._OpenCell, "close_at", lambda *_args: partial)
-    else:
+    if decompose is decomposition.decompose_slabs:
         monkeypatch.setattr(decomposition, "polygon_parts", lambda _geometry: [partial])
+    else:
+        monkeypatch.setattr(decomposition._OpenCell, "close_at", lambda *_args: partial)
     with pytest.raises(ValueError, match="area/overlap validation failed"):
         decompose(region, 90)
 
 
 def test_nonmonotone_output_is_rejected(monkeypatch, close_event_c_shape, decompose):
     # Simulate a cell spanning the unsplit region.
-    if decompose is decomposition.decompose:
-        monkeypatch.setattr(decomposition._OpenCell, "close_at", lambda *_args: close_event_c_shape)
-    else:
+    if decompose is decomposition.decompose_slabs:
         monkeypatch.setattr(decomposition, "event_coordinates", lambda _polygon: [0.0, 10.0])
+    else:
+        monkeypatch.setattr(decomposition._OpenCell, "close_at", lambda *_args: close_event_c_shape)
     with pytest.raises(ValueError, match="nonmonotone"):
         decompose(close_event_c_shape, 90)
 
@@ -133,7 +136,7 @@ def test_overlay_failure_reports_numerical_degeneracy(monkeypatch, decompose):
     def failed_overlay(*_args, **_kwargs):
         raise GEOSException("forced overlay failure")
 
-    operation = "symmetric_difference" if decompose is decomposition.decompose else "intersection"
+    operation = "intersection" if decompose is decomposition.decompose_slabs else "symmetric_difference"
     monkeypatch.setattr(Polygon, operation, failed_overlay)
     with pytest.raises(ValueError, match="Numerically degenerate") as error:
         decompose(box(0, 0, 2, 1), 90)
