@@ -2,7 +2,7 @@ import pytest
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
-from coverage_planning.decomposition import decompose
+from coverage_planning.decomposition import decompose, decompose_incremental
 from coverage_planning.geometry import is_monotone, load_map
 
 from .conftest import ROOT
@@ -56,6 +56,18 @@ def test_simultaneous_split_merge_not_missed():
     event = next(e for e in result.events if abs(e["local_x"] - 6) < 1e-9)
     assert event["components_before"] == event["components_after"]
     assert event["splits"] == event["merges"] == 1
+
+
+@pytest.mark.parametrize("angle", [0, 17, 90])
+def test_balanced_sweep_matches_incremental_with_many_active_edges(angle):
+    region = Polygon(box(0, 0, 60, 60).exterior.coords, holes=[
+        box(2 + i, 2 + 2 * i, 32 + i, 3 + 2 * i).exterior.coords for i in range(24)
+    ])
+    balanced = decompose(region, angle)
+    incremental = decompose_incremental(region, angle)
+    assert balanced.events == incremental.events
+    assert balanced.adjacency == incremental.adjacency
+    assert balanced.cells == incremental.cells
 
 
 def test_concave_hole():

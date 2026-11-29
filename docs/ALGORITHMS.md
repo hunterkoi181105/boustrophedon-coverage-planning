@@ -14,38 +14,25 @@ when using a configuration-space interpretation.
 
 ## 2. Boustrophedon decomposition
 
-The default `decompose()` follows the incremental floor-and-ceiling construction
-of Choset and Pignon. It rotates the polygon into the sweep frame and processes
-the sorted boundary events, handling vertices with the same X together. The
-active boundary edges define the ordered free-space intervals on each side of
-an event.
+The default `decompose()` maintains active boundary edges in an AVL tree. It
+rotates the polygon into the sweep frame and processes distinct vertex X
+coordinates in order, handling vertices with the same X together. Consecutive
+pairs of active edges bound the free-space intervals. Subtree sizes give the
+rank of an edge and let the sweep retrieve just the intervals touching a vertex
+or a vertical boundary segment at the event.
 
-<<<<<<< HEAD
-An interval continues the same cell when it has a mutual one-to-one match across
-a gate of positive length. At IN (split) and OUT (merge) events, the sweep closes
-the affected cells, opens new cells, and records their adjacency. Floor and ceiling
-changes extend the current cell's boundary chains. The sweep forms a polygon from
-those chains when the cell closes, then rotates it back and validates the partition.
+An interval continues the same floor-and-ceiling cell when it has a mutual
+one-to-one match across a positive-length gate. At splits, merges, births, and
+deaths, the sweep closes or opens cells and records their adjacency. The sweep
+extends the boundary chains when their edges change, forms a polygon when the
+cell closes, and rotates it back. Validation checks cell monotonicity, coverage,
+and overlap relative to the input area. Distinct nearby event coordinates and
+positive-length gates are preserved.
 
-The original polygon-clipping implementation is available as `decompose_slabs()`
-for comparisons.
-=======
-1. Rotate P so the chosen slice direction is vertical.
-2. Sort distinct vertex X coordinates, deduplicating only exact equal values.
-3. Intersect P with each consecutive event slab.
-4. Find which components in consecutive slabs share a positive-length gate.
-5. Continue a cell only across a mutual one-to-one correspondence.
-6. At splits, merges, births, or deaths, end/open the affected cells and add
-   adjacency edges.
-7. Union all fragments belonging to a cell and rotate back.
-8. Require nonempty, valid monotone cells; check area conservation and non-overlap
-   relative to the input area, including when the input is very small.
-
-Nearby event coordinates, narrow strips, positive-area fragments, and short
-positive-length gates are retained. A geometric tolerance must not erase a
-connectivity change. Failed overlays, collapsed fragments, or invalid output
-produce a numerical-degeneracy error instead of an incomplete decomposition.
->>>>>>> c6f3f95bdc77db4205e998fe317f6731d64299a4
+`decompose_incremental()` implements the same cell construction with a full
+scan of the active edges at each event. `decompose_slabs()` provides a
+polygon-clipping baseline. All three functions accept the same polygon and
+sweep angle and return a `Decomposition`.
 
 IMPORTANT: compare the local component correspondence, not just the total number
 of slice components. A split and a merge can happen at the same X coordinate,
@@ -153,13 +140,14 @@ comparisons. It solves the finite candidate GTSP, not continuous global CCPP.
 Coverage swaths are clipped geometrically; occlusion and sensing physics are not
 modeled. Transit has the sensor off. Use the same sensor policy for all comparisons.
 
-## 8. Complexity: distinguish this code from the ideal sweep
+## 8. Complexity
 
 Let n be boundary vertices, m cells, and k the largest number of states per cell.
 
 | Stage | Complexity/qualification |
 |---|---|
 | Event sorting | O(n log n) |
+| Balanced-tree BCD (default) | O(n log n) sweep construction, plus geometry operations and validation |
 | Incremental BCD | O(n log n + sum of active edge counts across events), before geometry validation |
 | Slab BCD baseline | O(n) full polygon/slab intersections plus component joins and polygon unions |
 | Full visibility graph | O(n^2) visibility tests; naive each-test cost can depend on n |
@@ -170,8 +158,17 @@ Let n be boundary vertices, m cells, and k the largest number of states per cell
 | GTSP order pass | O(m^3 k^2), before previously unseen transition construction |
 | Exact subset DP | O(2^m m^2 k^2) time; O(2^m m k) memory |
 
-The Shapely/GEOS geometric operations have their own costs. Report measured
-preprocessing separately; do not label the whole pipeline O(n log n).
+Each boundary edge enters and leaves the AVL tree once. Each event searches
+only the height ranges occupied by event vertices and vertical boundary
+segments. Edges that pass through an event can touch these ranges at boundary
+vertices. Each range also visits at most a constant number of intervals that
+straddle its endpoints. This gives O(n) local interval visits across the sweep
+and O(log n) tree work per update or search. The incremental implementation
+scans all active edges at each event and can take O(n²) before validation.
+
+Shapely/GEOS geometry construction, validity checks, union, and overlay have
+their own costs. The planner's preprocessing and routing stages add further
+work to the sweep construction.
 
 ## Limitations
 
