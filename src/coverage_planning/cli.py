@@ -22,6 +22,9 @@ def main(argv=None) -> int:
     parser.add_argument("--turn-weight", type=float, default=0.0, help="Objective units per radian of heading change")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--restarts", type=int, default=2)
+    parser.add_argument("--aco-alpha", type=float, default=Config.aco_alpha, help="Pheromone exponent")
+    parser.add_argument("--aco-beta", type=float, default=Config.aco_beta, help="Inverse connector-cost exponent")
+    parser.add_argument("--aco-evaporation", type=float, default=Config.aco_evaporation, help="Fraction of pheromone lost per iteration")
     parser.add_argument("--aco-ants", type=int, default=Config.aco_ants)
     parser.add_argument("--aco-iterations", type=int, default=Config.aco_iterations)
     parser.add_argument("--out", default="results/demo")
@@ -36,6 +39,7 @@ def main(argv=None) -> int:
         start_heading=args.start_heading, turn_weight=args.turn_weight,
         seed=args.seed, restarts=args.restarts,
         aco_ants=args.aco_ants, aco_iterations=args.aco_iterations,
+        aco_alpha=args.aco_alpha, aco_beta=args.aco_beta, aco_evaporation=args.aco_evaporation,
     )
     try:
         run = plan(args.map, config)
