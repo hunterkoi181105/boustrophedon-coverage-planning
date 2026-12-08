@@ -186,6 +186,7 @@ def _boundary_events(local: Polygon) -> dict[float, _BoundaryEvent]:
 
 def _sweep_balanced(region: Polygon, angle_deg: float) -> Decomposition:
     status = _ActiveEdges()
+    sections_examined = 0
     open_cells: dict[_Section, _OpenCell] = {}
     adjacency: dict[int, set[int]] = {}
     cells: list[Cell] = []
@@ -206,6 +207,7 @@ def _sweep_balanced(region: Polygon, angle_deg: float) -> Decomposition:
         sections = status.sections(x, bands)
         current, event = _advance_cells(x, previous, sections, adjacency, cells, angle_deg)
         open_cells.update((cell.section, cell) for cell in current)
+        sections_examined += len(previous) + len(sections)
         event["components_before"] = before
         event["components_after"] = len(status) // 2
         events.append(event)
@@ -213,7 +215,7 @@ def _sweep_balanced(region: Polygon, angle_deg: float) -> Decomposition:
     if open_cells:
         raise ValueError("Numerically degenerate decomposition: cells remained open after sweep.")
     _validate_partition(region, cells)
-    return Decomposition(sorted(cells, key=lambda cell: cell.id), adjacency, events, angle_deg)
+    return Decomposition(sorted(cells, key=lambda cell: cell.id), adjacency, events, angle_deg, sections_examined)
 
 
 def _sweep_incremental(region: Polygon, angle_deg: float) -> Decomposition:

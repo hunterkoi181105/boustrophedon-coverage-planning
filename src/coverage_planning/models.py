@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from shapely.geometry import Polygon
@@ -21,6 +21,7 @@ class Decomposition:
     adjacency: dict[int, set[int]]
     events: list[dict]
     angle_deg: float
+    sections_examined: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -55,3 +56,4 @@ class Solution:
     states: list[SweepState]
     objective: float
     accepted_objectives: list[float]
+    diagnostics: dict = field(default_factory=dict, compare=False)
