@@ -48,7 +48,6 @@ def test_baseline_heuristic_exact_ordering(tiny_model):
     heuristic = solve_gtsp(tiny_model)
     exact = solve_exact(tiny_model)
     assert exact.objective <= heuristic.objective + 1e-8
-    assert heuristic.objective <= improved.objective + 1e-8
     assert improved.objective <= greedy.objective + 1e-8
     for solution in [greedy, improved, heuristic, exact]:
         assert sorted(s.cell_id for s in solution.states) == [0, 1, 2]

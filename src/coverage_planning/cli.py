@@ -21,7 +21,7 @@ def main(argv=None) -> int:
     parser.add_argument("--start-heading", type=float, help="Initial vehicle heading, degrees from +X; used by turn-weight")
     parser.add_argument("--turn-weight", type=float, default=0.0, help="Objective units per radian of heading change")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--restarts", type=int, default=2)
+    parser.add_argument("--restarts", type=int, default=2, help=argparse.SUPPRESS)
     parser.add_argument("--aco-alpha", type=float, default=Config.aco_alpha, help="Pheromone exponent")
     parser.add_argument("--aco-beta", type=float, default=Config.aco_beta, help="Inverse connector-cost exponent")
     parser.add_argument("--aco-evaporation", type=float, default=Config.aco_evaporation, help="Fraction of pheromone lost per iteration")
