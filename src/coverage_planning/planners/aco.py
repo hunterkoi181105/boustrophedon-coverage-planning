@@ -1,6 +1,7 @@
 """Ant colony search over cell orders with exact fixed-order sweep selection."""
 from __future__ import annotations
 
+import math
 import random
 from functools import cache
 
@@ -12,11 +13,17 @@ from .tsp import solve_tsp
 
 def solve_aco(
     model: CostModel, *, seed: int = 0, ants: int = 12, iterations: int = 20,
+    alpha: float = 1.0, beta: float = 1.0, evaporation: float = 0.2,
 ) -> Solution:
     if type(ants) is not int or ants < 1:
         raise ValueError("ants must be a positive integer")
     if type(iterations) is not int or iterations < 0:
         raise ValueError("iterations must be a nonnegative integer")
+
+    if not all(math.isfinite(x) and x >= 0 for x in (alpha, beta)):
+        raise ValueError("alpha and beta must be finite and nonnegative")
+    if not 0 <= evaporation <= 1:
+        raise ValueError("evaporation must be between zero and one")
 
     initial_order = [s.cell_id for s in solve_tsp(model).states]
     best_states, best_cost = optimize_states(initial_order, model)
@@ -43,7 +50,7 @@ def solve_aco(
         while len(remaining) > 1:
             costs = [estimate(source, target) for target in remaining]
             scale = min(costs)
-            weights = [trails[source, target] * (scale / cost)
+            weights = [trails[source, target] ** alpha * (scale / cost) ** beta
                        for target, cost in zip(remaining, costs)]
             target = rng.choices(remaining, weights=weights, k=1)[0]
             order.append(target)
@@ -66,7 +73,7 @@ def solve_aco(
 
         for arc in trails:
             # A lower bound maintains exploration even after long runs.
-            trails[arc] = max(1e-6, 0.8 * trails[arc])
+            trails[arc] = max(1e-6, (1.0 - evaporation) * trails[arc])
         for arc in zip((None, *winner), winner):
             trails[arc] += 1.0
 

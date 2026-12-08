@@ -8,6 +8,8 @@ from pathlib import Path
 
 from shapely.geometry import LineString, mapping
 
+from rotating_calipers import minimum_width_direction
+
 from .costs import CostModel
 from .decomposition import decompose
 from .geometry import load_map
@@ -34,6 +36,12 @@ class Config:
     restarts: int = 2
     aco_ants: int = 12
     aco_iterations: int = 20
+
+    aco_alpha: float = 1.0
+    aco_beta: float = 1.0
+    aco_evaporation: float = 0.2
+
+    cell_calipers: bool = False
 
     def sweep_angles(self, data: dict) -> tuple[float, ...]:
         if self.angles is not None:
@@ -72,21 +80,34 @@ def plan(map_path: str | Path, config: Config | None = None) -> Run:
     if not math.isfinite(spacing) or spacing <= 0 or spacing > swath:
         raise ValueError("spacing must be positive and no greater than swath")
     angles = config.sweep_angles(data)
+    before_decomposition = time.perf_counter()
     decomposition = decompose(region, config.decomposition_angle)
+    after_decomposition = time.perf_counter()
     clusters = []
     offset = 0
+    cell_angles = {}
     for cell in decomposition.cells:
+        candidates = angles
+        if config.cell_calipers:
+            angle, _ = minimum_width_direction(cell.polygon)
+            if all(abs((angle - a + 90) % 180 - 90) > 1e-8 for a in angles):
+                candidates = (*angles, angle)
+            cell_angles[cell.id] = candidates
         cluster = generate_states(
-            cell, spacing, tuple(angles), config.first_turn, config.boundary_pass, offset,
+            cell, spacing, candidates, config.first_turn, config.boundary_pass, offset,
         )
         clusters.append(cluster)
         offset += len(cluster)
     default_start = tuple(region.representative_point().coords[0])
     start = tuple(config.start if config.start is not None else data.get("start", default_start))
+    before_visibility = time.perf_counter()
     router = VisibilityRouter(region)
+    after_visibility = time.perf_counter()
     model = CostModel(
         clusters, router, start, config.closed, config.turn_weight, config.start_heading,
     )
+    edge_before = model.edge.cache_info()
+    paths_before = router.path.cache_info()
     preprocessed = time.perf_counter()
     if config.algorithm == "tsp-greedy":
         solution = solve_tsp(model, improve=False)
@@ -98,12 +119,27 @@ def plan(map_path: str | Path, config: Config | None = None) -> Run:
         solution = solve_exact(model)
     elif config.algorithm == "aco":
         solution = solve_aco(model, seed=config.seed, ants=config.aco_ants,
-                             iterations=config.aco_iterations)
+                             iterations=config.aco_iterations, alpha=config.aco_alpha,
+                             beta=config.aco_beta, evaporation=config.aco_evaporation)
     else:
         raise ValueError(f"Unknown algorithm: {config.algorithm}")
     solved = time.perf_counter()
+    edge_after = model.edge.cache_info()
+    paths_after = router.path.cache_info()
     metrics = evaluate(solution, model, region, swath)
     metrics.update({
+        **solution.diagnostics,
+        "bcd_method": "balanced_tree",
+        "bcd_event_count": len(decomposition.events),
+        "bcd_peak_active_edges": 2 * max(e["components_after"] for e in decomposition.events),
+        "bcd_sections_examined": decomposition.sections_examined,
+        "max_states_per_cell": max(map(len, clusters)),
+        "visibility_edges": sum(map(len, router.graph)) // 2,
+        "decomposition_seconds": after_decomposition - before_decomposition,
+        "visibility_graph_seconds": after_visibility - before_visibility,
+        "solver_edge_misses": edge_after.misses - edge_before.misses,
+        "solver_edge_calls": edge_after.hits + edge_after.misses - edge_before.hits - edge_before.misses,
+        "solver_path_misses": paths_after.misses - paths_before.misses,
         "preprocessing_seconds": preprocessed - started,
         "solver_seconds": solved - preprocessed,
         "planning_seconds": solved - started,
@@ -114,6 +150,8 @@ def plan(map_path: str | Path, config: Config | None = None) -> Run:
         "boundary_pass": config.boundary_pass,
         "seed": config.seed,
     })
+    if config.cell_calipers:
+        metrics['cell_candidate_angles_deg'] = cell_angles
     if not metrics["collision_free_within_tolerance"]:
         raise ValueError("Final path failed collision validation.")
     return Run(region, decomposition, model, solution, metrics, replace(config, angles=angles), data)

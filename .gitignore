@@ -26,4 +26,4 @@ manuscript/
 graphify-out/
 
 #Dataset
-benchmarks/ac300_full
+benchmarks/ac300_*
