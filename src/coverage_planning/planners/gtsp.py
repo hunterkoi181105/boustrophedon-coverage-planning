@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import random
-
 from ..costs import CostModel
 from ..models import Solution, SweepState
-from .tsp import solve_tsp
+from .noon_bean import solve_noon_bean
 
 
 def optimize_states(order: list[int], model: CostModel) -> tuple[list[SweepState], float]:
@@ -35,38 +33,12 @@ def optimize_states(order: list[int], model: CostModel) -> tuple[list[SweepState
 
 def solve_gtsp(
     model: CostModel, seed: int = 0, restarts: int = 2, max_rounds: int = 20,
+    max_scans: int | None = None,
 ) -> Solution:
-    """Joint state/order heuristic, NOT a globally exact GTSP solver.
+    """Solve the Noon–Bean ATSP by deterministic cluster insertion.
 
-    Include the TSP order as the first seed, guaranteeing the final objective
-    is no worse than that baseline under the identical states and cost model.
+    Legacy search arguments are accepted for existing Python callers.
     """
-    if restarts < 0 or max_rounds < 0:
+    if restarts < 0 or max_rounds < 0 or (max_scans is not None and max_scans < 0):
         raise ValueError("Search budgets must be nonnegative")
-    baseline = solve_tsp(model)
-    base_order = [s.cell_id for s in baseline.states]
-    rng = random.Random(seed)
-    orders = [base_order]
-    for _ in range(restarts):
-        order = list(base_order)
-        rng.shuffle(order)
-        orders.append(order)
-    best_states, best_value = optimize_states(base_order, model)
-    history = [baseline.objective, best_value]
-    for order in orders:
-        states, value = optimize_states(order, model)
-        for _ in range(max_rounds):
-            candidate_order, candidate_states, candidate_value = order, states, value
-            for i in range(len(order) - 1):
-                for j in range(i + 1, len(order)):
-                    changed = order[:i] + list(reversed(order[i:j + 1])) + order[j + 1:]
-                    s, c = optimize_states(changed, model)
-                    if c < candidate_value - 1e-9:
-                        candidate_order, candidate_states, candidate_value = changed, s, c
-            if candidate_value >= value - 1e-9:
-                break
-            order, states, value = candidate_order, candidate_states, candidate_value
-        if value < best_value - 1e-9:
-            best_states, best_value = states, value
-            history.append(value)
-    return Solution("gtsp", best_states, best_value, history)
+    return solve_noon_bean(model)

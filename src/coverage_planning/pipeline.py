@@ -36,6 +36,8 @@ class Config:
     restarts: int = 2
     aco_ants: int = 12
     aco_iterations: int = 20
+    gtsp_max_rounds: int = 20
+    gtsp_max_scans: int | None = None
 
     aco_alpha: float = 1.0
     aco_beta: float = 1.0
@@ -114,7 +116,8 @@ def plan(map_path: str | Path, config: Config | None = None) -> Run:
     elif config.algorithm == "tsp-2opt":
         solution = solve_tsp(model)
     elif config.algorithm == "gtsp":
-        solution = solve_gtsp(model, seed=config.seed, restarts=config.restarts)
+        solution = solve_gtsp(model, seed=config.seed, restarts=config.restarts,
+                              max_rounds=config.gtsp_max_rounds, max_scans=config.gtsp_max_scans)
     elif config.algorithm == "gtsp-exact":
         solution = solve_exact(model)
     elif config.algorithm == "aco":

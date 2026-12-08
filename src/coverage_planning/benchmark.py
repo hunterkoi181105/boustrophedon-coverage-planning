@@ -101,7 +101,9 @@ def main(argv=None) -> int:
     parser.add_argument("--turn-weight", type=float, default=0.0)
     parser.add_argument("--robot-speed", type=float, default=None,
                         help="Optional constant speed (m/s) for estimated mission duration")
-    parser.add_argument("--restarts", type=int, default=2)
+    parser.add_argument("--restarts", type=int, default=2, help=argparse.SUPPRESS)
+    parser.add_argument("--gtsp-max-rounds", type=int, default=20, help=argparse.SUPPRESS)
+    parser.add_argument("--gtsp-max-scans", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--start", nargs=2, type=float, default=None)
     parser.add_argument("--open", action="store_true")
     parser.add_argument("--boundary-pass", action="store_true")
@@ -157,12 +159,14 @@ def main(argv=None) -> int:
                         "seed": seed, "status": "ok", "error": "", "run_directory": "",
                         "decomposition_angle_deg": args.decomposition_angle,
                         "turn_weight": args.turn_weight, "robot_speed_m_per_s": args.robot_speed,
-                        "restarts": args.restarts,
+                        "restarts": None,
                         "aco_alpha": args.aco_alpha if algorithm == "aco" else None,
                         "aco_beta": args.aco_beta if algorithm == "aco" else None,
                         "aco_evaporation": args.aco_evaporation if algorithm == "aco" else None,
                         "aco_ants": args.aco_ants if algorithm == "aco" else None,
                         "aco_iterations": args.aco_iterations if algorithm == "aco" else None,
+                        "gtsp_max_rounds": None,
+                        "gtsp_max_scans": None,
                         "closed": not args.open, "boundary_pass": args.boundary_pass,
                     }
                     try:
@@ -183,6 +187,7 @@ def main(argv=None) -> int:
                             aco_alpha=args.aco_alpha, aco_beta=args.aco_beta,
                             aco_evaporation=args.aco_evaporation,
                             aco_ants=args.aco_ants, aco_iterations=args.aco_iterations,
+                            gtsp_max_rounds=args.gtsp_max_rounds, gtsp_max_scans=args.gtsp_max_scans,
                             restarts=args.restarts, closed=not args.open,
                             start=tuple(args.start) if args.start is not None else None,
                         )
